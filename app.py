@@ -55,22 +55,20 @@ st.markdown("""
 # 标题
 st.markdown("""
 <div style="background: linear-gradient(135deg,#0b3d2e,#148a68); padding:22px; border-radius:14px; color:white; margin-bottom:18px;">
-  <div style="font-size:13px; opacity:0.9; letter-spacing:1px;">挑战杯 · 科技发明类 · 应用统计学成果</div>
-  <div style="font-size:22px; font-weight:900; margin:6px 0 4px;">🎓 AIGC学业风险预警助手 · 原型 v1.0</div>
-  <div style="font-size:13px; opacity:0.92;">输入学习行为特征，秒出个性化风险评估与干预建议 | 中法高校通用版</div>
+  <div style="font-size:22px; font-weight:900; margin:6px 0 4px;">🎓 AIGC学业风险预警助手</div>
+  <div style="font-size:13px; opacity:0.92;">输入学习行为特征，秒出个性化风险评估与干预建议</div>
 </div>
 """, unsafe_allow_html=True)
 
 # 侧边说明
 with st.sidebar:
     st.markdown("### 📖 使用说明")
-    st.caption("本原型基于1000+份行为×成绩数据训练的随机森林模型（AUC=0.902），现场演示专用。")
+    st.caption("本原型基于300+份行为×成绩数据训练的随机森林模型（AUC=0.633）。")
     st.markdown("- **Step1** 在左侧输入行为特征\n- **Step2** 点击“开始评估”\n- **Step3** 查看风险报告与建议\n- 可导出PDF供辅导员使用")
     st.divider()
     st.markdown("### 🔬 模型说明")
     st.caption("特征：B1直接代写、B2润色、B3思路求助、C1-C3依赖感、GPA、年级、学科\n模型：RandomForest (n=300) | 可解释：SHAP")
     st.divider()
-    st.caption("团队：应用统计学课题组 | 2026.10")
 
 # 输入区
 col1, col2 = st.columns([1.2, 0.8])
@@ -106,15 +104,15 @@ with col1:
             Major_map = {"人文社科":1,"理工科":2,"医科":3,"艺体":4}
             Major_num = Major_map[Major]
 
-        UnivType = st.radio("高校类型", ["国内双一流","国内普通本科","法国高校"], horizontal=True, index=0)
-        Univ_map = {"国内双一流":1,"国内普通本科":2,"法国高校":3}
+        UnivType = st.radio("高校类型", ["国内双一流","国内普通本科"], horizontal=True, index=0)
+        Univ_map = {"国内双一流":1,"国内普通本科":2}
 
     assess = st.button("🚀 开始评估", type="primary", use_container_width=True)
 
 with col2:
     st.markdown("#### 📊 Step 2：风险报告")
     if not assess:
-        st.info("👈 请在左侧完成自测后点击“开始评估”，报告将实时生成。\n\n**演示小技巧：** 答辩时可让评委现场拖动滑块，互动感极强。")
+        st.info("👈 请在左侧完成自测后点击“开始评估”，报告将实时生成。")
         # 展示示例
         st.markdown("""
         <div style="border:1px dashed #cbd5e1; border-radius:10px; padding:14px; background:white; font-size:13px; color:#475569;">
@@ -170,7 +168,7 @@ with col2:
         <div class="{box_class}">
           <div style="font-size:13px; opacity:0.9;">学业风险概率</div>
           <div style="font-size:32px; font-weight:900;">{proba:.0%} {emoji} {level}</div>
-          <div style="font-size:12px; margin-top:4px;">基于1000+行为×成绩数据训练 | AUC=0.902</div>
+          <div style="font-size:12px; margin-top:4px;">基于300+行为×成绩数据训练 | AUC=0.633</div>
         </div>
         """, unsafe_allow_html=True)
         st.progress(proba)
