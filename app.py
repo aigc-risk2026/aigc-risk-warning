@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AIGC学业风险预警助手
+AIGC学业风险识别与筛查助手
 ==================================================
     页面1  行为自测（学生端，30秒完成）
     页面2  风险报告（学生端，核心）
@@ -17,7 +17,7 @@ import os
 # 全局配置
 # ============================================================
 st.set_page_config(
-    page_title="AIGC学业风险预警助手",
+    page_title="AIGC学业风险识别与筛查助手",
     page_icon="🎓",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -25,7 +25,7 @@ st.set_page_config(
 GRADE_MAP = {"大一": 1, "大二": 2, "大三": 3, "大四": 4, "研究生": 5}
 MAJOR_MAP = {"人文社科": 1, "理工科": 2, "医科": 3, "艺体": 4}
 UNIV_MAP = {"国内双一流": 1, "国内普通本科": 2}
-GPA_MAP = {"<3.0": 1, "3.0-3.5": 2, "3.5-4.0": 3, ">4.0": 4}
+GPA_MAP = {"2.0以下": 1, "2.0–2.5": 2, "2.5–3.0": 3, "3.0–3.5": 4, "3.5以上": 5}
 GRADE_EN = {v: k for k, v in GRADE_MAP.items()}
 MAJOR_EN = {v: k for k, v in MAJOR_MAP.items()}
 UNIV_EN = {v: k for k, v in UNIV_MAP.items()}
@@ -51,7 +51,7 @@ def load_model():
                 continue
     return None
 MODEL = load_model()
-FEATURE_COLS = ["B1", "B2", "B3", "C1", "C2", "C3", "C4", "GPA", "Grade", "Major", "B4"]
+FEATURE_COLS = ["B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4", "GPA", "Grade", "Major"]
 def predict_prob(row):
     """对单条行为特征输出‘学业风险概率’，模型缺失或异常时回退规则打分。"""
     X = pd.DataFrame([[row.get(c, 0) for c in FEATURE_COLS]], columns=FEATURE_COLS)
@@ -66,21 +66,26 @@ def predict_prob(row):
         + (c3 - 3) * 0.04 + (2.5 - gpa) * 0.09
     return float(np.clip(p, 0.05, 0.95))
 def risk_level(p):
-    if p >= 0.6:
-        return "高风险", "🔴", "high"
+    # 模型默认筛查阈值参考 Youden 点 0.20；高风险线取 0.35 便于分级
     if p >= 0.35:
+        return "高风险", "🔴", "high"
+    if p >= 0.20:
         return "中风险", "🟡", "med"
     return "低风险", "🟢", "low"
-def persona_of(b1, c1, b2, b3=3):
-    # ⚠️注意：此处为原型演示经验阈值；正式版本应加载K‑means聚类中心做判定
-    # 报告四型：依赖代写 / 高效协创 / 抵触焦虑 / 浅尝辄止
-    if b1 >= 3 and c1 >= 4:
-        return "依赖代写型"
-    if b2 >= 3 and b1 <= 1:
-        return "高效协创型"
-    if b1 <= 1 and c1 <= 2:
-        return "抵触焦虑型"
-    return "浅尝辄止型"
+def persona_of(B1, B2, B3, B4, C1, C2, C3, C4, Risk_Worry=2):
+    """原型演示阈值：按报告9维聚类中心的方向近似判定四类画像。"""
+    c_mean = float(np.mean([C1, C2, C3, C4]))
+    use_mean = float(np.mean([B1, B2, B3, B4]))
+    dep = c_mean + 0.8 * float(Risk_Worry)
+    # 近似中心：高依赖高焦虑 dep≈6.4；高使用观望 dep≈5.6；
+    # 低使用低投入 use≈1.7；自主调节 C均值≈2.3
+    if dep >= 5.8:
+        return "高依赖高焦虑型"
+    if use_mean <= 2.3:
+        return "低使用低投入型"
+    if c_mean <= 3.1:
+        return "自主调节型"
+    return "高使用观望型"
 # ============================================================
 # 样式
 # ============================================================
@@ -103,19 +108,18 @@ st.markdown("""
 # 数据来源：辅导员端导入的班级名单
 # ------------------------------------------------------------
 REQUIRED_COLS = ["B1", "B2", "B3", "B4", "C1", "C2", "C3", "C4",
-                 "GPA", "Grade", "Major"]
+                 "Risk_Worry", "GPA", "Grade", "Major"]
 
 @st.cache_data
 def load_default_roster():
-    """默认演示名单：优先真实数据 real_data.csv（301 份），无则用模拟数据。"""
-    real_path = os.path.join(os.path.dirname(__file__),
-                             "..", "TOP2一键分析脚本", "data", "real_data.csv")
-    sim_path = os.path.join(os.path.dirname(__file__),
-                            "..", "TOP2一键分析脚本", "data", "simulated_data_TOP2.csv")
-    if os.path.exists(real_path):
-        return pd.read_csv(real_path, encoding="utf-8-sig"), "real_data.csv（真实调研数据，%d 份）" % len(pd.read_csv(real_path, encoding="utf-8-sig"))
-    if os.path.exists(sim_path):
-        return pd.read_csv(sim_path, encoding="utf-8-sig"), "simulated_data_TOP2.csv（模拟演示数据）"
+    """默认演示名单：优先 demo_cleaned_data.csv（829份清洗样本），无则读取项目 outputs。"""
+    local_path = os.path.join(os.path.dirname(__file__), "demo_cleaned_data.csv")
+    clean_path = os.path.join(os.path.dirname(__file__),
+                              "..", "TOP2一键分析脚本", "outputs", "cleaned_data.csv")
+    for path, label in [(local_path, "demo_cleaned_data.csv"), (clean_path, "cleaned_data.csv")]:
+        if os.path.exists(path):
+            d = pd.read_csv(path, encoding="utf-8-sig")
+            return d, "%s（有效样本，%d 份）" % (label, len(d))
     # 兜底：空表结构
     return pd.DataFrame(columns=REQUIRED_COLS), "（无数据）"
 
@@ -124,11 +128,11 @@ def build_score_table(df):
     d = df.copy()
     for c in REQUIRED_COLS:
         if c not in d.columns:
-            d[c] = 3 if c != "B4" else 2
+            d[c] = 2 if c in ("B4", "Risk_Worry") else 3
         d[c] = pd.to_numeric(d[c], errors="coerce")
     d = d.dropna(subset=["B1", "C1", "GPA"]).reset_index(drop=True)
     for c in REQUIRED_COLS:
-        d[c] = d[c].fillna(3)
+        d[c] = d[c].fillna(2 if c in ("B4", "Risk_Worry") else 3)
 
     if "UnivType" not in d.columns:
         d["UnivType"] = 1
@@ -143,7 +147,7 @@ def build_score_table(df):
         levels.append(lv); emojis.append(em)
     d["等级"] = levels
     d["图标"] = emojis
-    d["画像"] = [persona_of(r["B1"], r["C1"], r["B2"], r["B3"]) for _, r in d.iterrows()]
+    d["画像"] = [persona_of(r["B1"], r["B2"], r["B3"], r["B4"], r["C1"], r["C2"], r["C3"], r["C4"], r["Risk_Worry"]) for _, r in d.iterrows()]
 
     # 生成本批次唯一虚拟S‑ID，原型系统不处理、不存储真实学号姓名
     d["虚拟S‑ID"] = [f"S{i+1:04d}" for i in range(len(d))]
@@ -161,9 +165,10 @@ def build_score_table(df):
 # ============================================================
 st.markdown("""
 <div class="hero">
-  <div style="font-size:12px; opacity:.85;">AIGC学业风险预警助手</div>
+  <div style="font-size:12px; opacity:.85;">AIGC学业风险识别与筛查助手</div>
   <h1>🎓 人机共生还是学业风险？</h1>
-  <div style="font-size:13px; opacity:.92;">基于学习行为数据的大学生 AIGC 使用模式识别与学业表现预警</div>
+  <div style="font-size:13px; opacity:.92;">基于学习行为数据的大学生 AIGC 使用模式识别与学业风险筛查（原型演示）</div>
+  <div style="font-size:11px; opacity:.80; margin-top:5px;">当前版本：同期风险筛查 · 非纵向提前预警</div>
 </div>
 """, unsafe_allow_html=True)
 # ============================================================
@@ -219,20 +224,21 @@ def render_student():
             st.markdown("**AIGC使用行为（1=从不，5=总是）**")
             c1, c2 = st.columns(2)
             with c1:
-                B1 = st.slider("B1 · 让AI直接生成作业初稿并提交", 1, 5, 3, help="分数越高风险越高")
-                B2 = st.slider("B2 · 用AI润色/翻译并逐句检查", 1, 5, 3, help="高效辅助型特征，分数高反而是加分")
-                B3 = st.slider("B3 · 让AI给思路，自己独立完成", 1, 5, 3)
-                B4 = st.slider("B4 · 每周使用AI次数", 0, 4, 2, help="0次 / 1-2次 / 3-5次 / 6+次")
+                B1 = st.slider("B1 · 让AI直接生成作业初稿并提交", 1, 5, 3, help="直接代写频率越高，学业风险越高")
+                B2 = st.slider("B2 · 同时使用多种AI工具/平台", 1, 5, 3, help="平台多样，反映使用广度")
+                B3 = st.slider("B3 · 用AI润色/翻译并逐句检查", 1, 5, 3, help="润色辅助特征")
+                B4 = st.slider("B4 · 让AI给思路、自己独立完成", 1, 5, 3, help="思路求助特征")
             with c2:
                 C1 = st.slider("C1 · 没AI就无法高效学习", 1, 5, 3)
                 C2 = st.slider("C2 · 不问AI就不安", 1, 5, 2)
                 C3 = st.slider("C3 · AI不可用会焦虑", 1, 5, 2)
                 C4 = st.slider("C4 · 盲目信任AI答案", 1, 5, 2)
+                Risk_Worry = st.slider("E3 · 学业担忧（2门及以上不及格/已挂科）", 1, 5, 2, help="1=无，5=非常严重")
             st.divider()
             st.markdown("**学业背景**")
             c3, c4, c5 = st.columns(3)
             with c3:
-                GPA = st.selectbox("当前GPA区间", list(GPA_MAP.keys()), index=1)
+                GPA = st.selectbox("当前GPA区间", list(GPA_MAP.keys()), index=2)
                 GPA_num = GPA_MAP[GPA]
             with c4:
                 Grade = st.selectbox("年级", list(GRADE_MAP.keys()), index=1)
@@ -242,7 +248,7 @@ def render_student():
                 Major_num = MAJOR_MAP[Major]
             UnivType = st.radio("高校类型", list(UNIV_MAP.keys()), horizontal=True, index=0)
         assess = st.button("🚀 开始评估", type="primary", use_container_width=True)
-        st.caption("🔒 数据仅本地计算，不上传云端 ｜ 正式版可对接教务系统抓取客观GPA")
+        st.caption("🔒 数据仅本地计算，不上传云端 ｜ 正式版需在获得授权后对接教务系统")
     with col2:
         st.markdown("#### 📊 Step 2：风险报告")
         if not assess:
@@ -251,56 +257,56 @@ def render_student():
             <div style="border:1px dashed #cbd5e1; border-radius:10px; padding:14px; background:white; font-size:13px; color:#475569;">
               <b style="color:#0b3d2e;">示例报告预览：</b><br>
               风险概率 <b>68% 🔴 高风险</b><br>
-              人群画像：<b>依赖代写型</b>（占比32%）<br>
-              关键因子：B1直接代写 贡献最大<br>
+              人群画像：<b>高依赖高焦虑型</b>（占比36.4%）<br>
+              关键因子：C1–C4心理依赖 贡献最大<br>
               建议：采用“AI三步法”降低依赖
             </div>
             """, unsafe_allow_html=True)
             return
         row = {"B1": B1, "B2": B2, "B3": B3, "B4": B4, "C1": C1,
-               "C2": C2, "C3": C3, "C4": C4, "GPA": GPA_num,
-               "Grade": Grade_num, "Major": Major_num}
+               "C2": C2, "C3": C3, "C4": C4, "Risk_Worry": Risk_Worry,
+               "GPA": GPA_num, "Grade": Grade_num, "Major": Major_num}
         proba = predict_prob(row)
         level, emoji, box = risk_level(proba)
-        persona = persona_of(B1, C1, B2, B3)
+        persona = persona_of(B1, B2, B3, B4, C1, C2, C3, C4, Risk_Worry)
         persona_desc = {
-            "依赖代写型": "占比32% | 直接代写频繁，高度依赖，GPA下滑风险最高",
-            "高效协创型": "占比28% | 善用AI辅助，成绩稳定，最理想模式",
-            "抵触焦虑型": "占比22% | 较少使用，但可能错失效率工具",
-            "浅尝辄止型": "占比18% | 偶尔使用，效果不稳定",
+            "高依赖高焦虑型": "占比36.4% | 心理依赖与学业焦虑最高，学业困难检出率51.0%",
+            "低使用低投入型": "占比26.1% | 使用与投入均低，学业困难检出率18.1%",
+            "自主调节型": "占比21.4% | 依赖较低、能自主调节，学业困难检出率6.2%",
+            "高使用观望型": "占比16.2% | 使用较广、依赖偏高但焦虑较低，检出率11.9%",
         }[persona]
         st.markdown(f"""
         <div class="risk-{box}">
           <div style="font-size:13px; opacity:.9;">学业风险概率</div>
           <div style="font-size:32px; font-weight:900;">{proba:.0%} {emoji} {level}</div>
-          <div style="font-size:12px; margin-top:4px;">基于1200+行为×成绩数据训练 ｜ 可解释AI（SHAP）</div>
+          <div style="font-size:12px; margin-top:4px;">基于829份有效样本训练 ｜ 同期风险筛查原型（非纵向预警）</div>
         </div>
         """, unsafe_allow_html=True)
         st.progress(min(max(proba, 0.0), 1.0))
         st.metric("人群画像", persona, persona_desc)
-        trend = float(np.clip(proba * 0.8 + 0.05, 0.03, 0.95))
-        st.markdown(f"**📈 趋势预测**：下学期 GPA 下滑概率约 **{trend:.0%}**")
+        st.info("当前为**同期学业风险筛查**，不是纵向提前预警；预测结果仅供辅导员复核参考。")
         st.markdown("**🔍 为什么被预警？（可解释AI）**")
         contrib = pd.DataFrame({
-            "特征": ["B1直接代写", "C1认知依赖", "C2行为依赖", "GPA", "C3情感依赖", "B3思路求助"],
+            "特征": ["B1直接代写", "C1认知依赖", "C2行为依赖", "GPA", "C3情感依赖", "B4思路求助"],
             "影响": [(B1 - 3) * 0.25, (C1 - 3) * 0.18, (C2 - 3) * 0.15,
-                     (2.5 - GPA_num) * 0.12 + 0.05, (C3 - 3) * 0.10, (B3 - 3) * 0.05],
+                     (2.5 - GPA_num) * 0.12 + 0.05, (C3 - 3) * 0.10, (B4 - 3) * 0.05],
         }).sort_values("影响", ascending=True)
         st.bar_chart(contrib.set_index("特征"))
         st.markdown("**💡 个性化干预建议**")
-        if persona == "依赖代写型":
+        if persona == "高依赖高焦虑型":
             st.error("**建议参加AI素养工作坊，采用「AI三步法」**：① 先独立完成初稿 → ② 再让AI提修改建议 → ③ 对比差异并记录收获。连续3周可明显降低风险。")
-        elif persona == "高效协创型":
-            st.success("**当前为高效协创模式**：可学习进阶提示词与批判性核查技巧，进一步提升效率。保持 '先思考、后校验' 的节奏。")
-        elif persona == "抵触焦虑型":
-            st.warning("**建议循序渐进接触AI工具**：从检索文献、检查代码等低风险场景入手，释放效率红利，避免数字鸿沟。")
+        elif persona == "高使用观望型":
+            st.warning("**当前为高使用观望模式**：AI 使用较广、依赖偏高但焦虑较低，容易忽视长期依赖风险。建议设定“先独立思考、后用AI校验”的边界，定期自检依赖程度。")
+        elif persona == "自主调节型":
+            st.success("**当前为自主调节模式**：依赖较低、能自主完成核心学习任务。建议继续保持“AI辅助、自己主导”的使用边界，并把方法分享给同学。")
         else:
             st.info("**建议建立稳定的AI使用规则**：明确'哪些环节用、哪些环节自己来'，让AI成为思考的梯子而非拐杖。")
         st.caption("📍 校内AI素养工作坊预约入口 · 心理与学业发展中心（演示占位）")
         st.divider()
         report = pd.DataFrame([{
             "B1": B1, "B2": B2, "B3": B3, "B4": B4, "C1": C1, "C2": C2,
-            "C3": C3, "C4": C4, "GPA": GPA, "年级": Grade, "学科": Major,
+            "C3": C3, "C4": C4, "Risk_Worry": Risk_Worry,
+            "GPA": GPA, "年级": Grade, "学科": Major,
             "风险概率": f"{proba:.1%}", "等级": level, "画像": persona,
         }])
         st.download_button("📥 下载个人风险报告(CSV)", report.to_csv(index=False).encode("utf-8-sig"),
@@ -311,6 +317,7 @@ def render_student():
 def render_counselor():
     st.markdown("### 🧑‍🏫 辅导员管理端")
     st.caption("面向学工/教务：班级风险名单 · 专业对比 · 一键导出（仅虚拟S‑ID，原型不存储真实身份）")
+    st.caption("模型：XGBoost ｜ 有效样本 829 ｜ 测试集 AUC=0.792（95%CI 0.730–0.850）｜ 同期风险筛查")
 
     # 视图切换
     view_mode = st.radio("视图模式",["班级辅导员视图","教务管理者视图"],
@@ -319,8 +326,8 @@ def render_counselor():
     with st.expander("📂 数据导入（本班名单）", expanded=False):
         st.markdown(
             "**辅导员端与学生自测端相互独立**：上传CSV，不需要填写高校层次；下面选择本批次学校层次。"
-            "CSV需包含列 `B1,B2,B3,B4,C1,C2,C3,C4,GPA,Grade,Major`。"
-            "不上传则默认加载项目内 real_data.csv 演示数据。"
+            "CSV需包含列 `B1,B2,B3,B4,C1,C2,C3,C4,Risk_Worry,GPA,Grade,Major`（Risk_Worry缺失时按2处理）。"
+            "不上传则默认加载 demo_cleaned_data.csv（829份有效样本）演示数据。"
         )
         up = st.file_uploader("上传班级名单 CSV", type=["csv"], key="roster_csv")
         # 全局选择本批次高校层次，整批样本共用
@@ -357,7 +364,7 @@ def render_counselor():
         major_opts = ["全部"] + [m for m in db["学科"].unique()]
         major_sel = st.multiselect("📚 学科", major_opts, default=["全部"])
     with f3:
-        thr = st.slider("⚠️ 高风险阈值", 0.35, 0.90, 0.60, 0.05)
+        thr = st.slider("⚠️ 高风险阈值", 0.20, 0.90, 0.35, 0.05)
 
     view = db.copy()
     if uni_sel and "全部" not in uni_sel:
@@ -370,7 +377,7 @@ def render_counselor():
 
     n = len(view)
     n_high = int((view["风险概率"] >= thr).sum())
-    n_mid = int(((view["风险概率"] >= 0.35) & (view["风险概率"] < thr)).sum())
+    n_mid = int(((view["风险概率"] >= 0.20) & (view["风险概率"] < thr)).sum())
     avg_p = float(view["风险概率"].mean())
 
     k1, k2, k3, k4 = st.columns(4)
@@ -403,7 +410,7 @@ def render_counselor():
                    .agg(学生数=("风险概率", "size"),
                         高风险人数=("风险概率", lambda s: int((s >= thr).sum())),
                         高风险率=("风险概率", lambda s: float((s >= thr).mean())),
-                        平均风险=("风险概率", lambda s: float((s >= thr).mean())))
+                        平均风险=("风险概率", lambda s: float(s.mean())))
                    .reset_index())
         maj_tab["高风险率"] = (maj_tab["高风险率"] * 100).round(1)
         maj_tab["平均风险"] = (maj_tab["平均风险"] * 100).round(1)
@@ -471,12 +478,14 @@ def render_counselor():
         st.success("当前阈值下无高风险学生，班级整体处于健康区间，建议保持常态化关注。")
     else:
         tips = []
-        if persona_counts.get("依赖代写型", 0) > 0:
-            tips.append(f"• **依赖代写型 {persona_counts['依赖代写型']} 人**：优先约谈，开展「AI三步法」专项辅导。")
-        if persona_counts.get("浅尝辄止型", 0) > 0:
-            tips.append(f"• **浅尝辄止型 {persona_counts['浅尝辄止型']} 人**：引导建立稳定使用规则。")
-        if persona_counts.get("抵触焦虑型", 0) > 0:
-            tips.append(f"• **抵触焦虑型 {persona_counts['抵触焦虑型']} 人**：关注心理焦虑，提供AI入门支持。")
+        if persona_counts.get("高依赖高焦虑型", 0) > 0:
+            tips.append(f"• **高依赖高焦虑型 {persona_counts['高依赖高焦虑型']} 人**：优先约谈，开展「AI三步法」专项辅导。")
+        if persona_counts.get("高使用观望型", 0) > 0:
+            tips.append(f"• **高使用观望型 {persona_counts['高使用观望型']} 人**：引导划定“先独立、后用AI”的使用边界，警惕长期依赖。")
+        if persona_counts.get("低使用低投入型", 0) > 0:
+            tips.append(f"• **低使用低投入型 {persona_counts['低使用低投入型']} 人**：引导建立稳定使用规则、提升学习投入。")
+        if persona_counts.get("自主调节型", 0) > 0:
+            tips.append(f"• **自主调节型 {persona_counts['自主调节型']} 人**：保持自主使用边界，可作为同伴示范。")
         st.markdown("\n".join(tips))
         st.caption("📍 建议将本名单同步至学业发展中心与心理中心，形成“预警—约谈—跟踪”闭环。")
 
@@ -495,4 +504,4 @@ if _page.startswith("🧑") :
 else:
     render_student()
 st.divider()
-st.caption("数据仅本地计算，不上传云端 ｜ 演示原型，正式版可对接教务系统 ｜ 虚拟S‑ID为本批次临时编号，符合伦理与隐私规范")
+st.caption("数据仅本地计算，不上传云端 ｜ 演示原型，正式版需在获得授权后对接教务系统 ｜ 虚拟S‑ID为本批次临时编号，符合伦理与隐私规范")
